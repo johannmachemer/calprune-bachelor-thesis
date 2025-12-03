@@ -1,0 +1,9 @@
+torch
+torchvision
+netcal
+matplotlib
+kaggle
+pytorch-ignite
+pandas
+timm
+detectors

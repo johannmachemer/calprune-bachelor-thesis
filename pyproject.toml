@@ -1,0 +1,22 @@
+
+# Projekt-Metadaten für uv (optional)
+[project]
+name = "calprune"
+version = "0.1.0"
+description = "Pruning for Calibration"
+authors = [{ name = "Johann Machemer" }]
+license = "MIT"
+readme = "README.md"
+requires-python = ">=3.10"
+
+dependencies = [
+    "torch",
+    "torchvision",
+    "netcal",
+    "matplotlib",
+    "kaggle",
+    "pytorch-ignite",
+    "pandas",
+    "timm",
+    "detectors"
+]

@@ -1,0 +1,10 @@
+.venv
+imagenet-mini
+.DS_Store
+__pycache__
+kaggle.json
+build
+*.egg-info/
+imagenet
+data
+results
