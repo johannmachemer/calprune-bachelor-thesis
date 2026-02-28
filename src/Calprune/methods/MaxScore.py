@@ -70,29 +70,27 @@ class MaxScore(PruningMethod):
                     filter_gradients[name] /= num_batches
                 
 
-                # save filters in entries to compare
-                entries = []  # (score, layer_name, filter_index)
+                # Local pruning: select k largest filters per layer
+                to_prune = []
 
                 for name, module in model.named_modules():
                     if isinstance(module, torch.nn.Conv2d) and module.weight.grad is not None and name in filter_gradients:
                         w = module.weight.data
-                        # identifie not pruned filters
                         alive = (w.view(module.out_channels, -1).abs().sum(dim=1) > 0)
                         alive_idx = torch.nonzero(alive, as_tuple=False).squeeze(1)
 
-                        # get scores for not pruned filters
                         s = filter_gradients[name].to(w.device)
 
-                        # build global list of entries
+                        layer_entries = []
                         for j in range(s.numel()):
-                            entries.append((float(s[j].item()), name, int(alive_idx[j].item())))
+                            layer_entries.append((float(s[j].item()), name, int(alive_idx[j].item())))
 
-
-                # Choose k largest filter
-                N = len(entries)
-                k = max(1, min(int(math.ceil(pruning_ratio_per_iteration * N)), N))
-                entries.sort(key=lambda t: t[0], reverse=True)
-                to_prune = entries[:k]
+                        N_layer = len(layer_entries)
+                        if N_layer == 0:
+                            continue
+                        k = max(1, min(int(math.ceil(pruning_ratio_per_iteration * N_layer)), N_layer))
+                        layer_entries.sort(key=lambda t: t[0], reverse=True)
+                        to_prune.extend(layer_entries[:k])
 
                 # Prune
                 with torch.no_grad():

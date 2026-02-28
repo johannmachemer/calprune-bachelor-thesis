@@ -27,15 +27,10 @@ class MagnitudePrune(PruningMethod):
 
         for iteration in range(iterations):
             print(f"\n=== PRUNING ITERATION {iteration + 1}/{iterations} (Magnitude) ===")
-            entries = self._collect_filter_magnitudes(model)
-            if not entries:
+            to_prune = self._collect_local_prune_targets(model, pruning_ratio_per_iteration)
+            if not to_prune:
                 print("Keine aktiven Filter mehr zum Prunen vorhanden.")
                 break
-
-            total_alive = len(entries)
-            k = max(1, min(int(math.ceil(pruning_ratio_per_iteration * total_alive)), total_alive))
-            entries.sort(key=lambda t: t[0])
-            to_prune = entries[:k]
 
             self._apply_structured_pruning(model, to_prune)
             self.fine_tune(model, self.ft_loader, self.fine_tune_loss, epochs=ft_epochs, lr=ft_lr)
@@ -47,8 +42,9 @@ class MagnitudePrune(PruningMethod):
 
         return state_dicts
 
-    def _collect_filter_magnitudes(self, model: nn.Module):
-        entries = [] 
+    def _collect_local_prune_targets(self, model: nn.Module, pruning_ratio_per_iteration: float):
+        """Local pruning: select k smallest-magnitude filters per layer."""
+        to_prune = []
         eps = 1e-12
 
         for name, module in model.named_modules():
@@ -61,10 +57,16 @@ class MagnitudePrune(PruningMethod):
             if alive.numel() == 0:
                 continue
 
+            layer_entries = []
             for idx in alive.tolist():
-                entries.append((float(l1_scores[idx].item()), name, idx))
+                layer_entries.append((float(l1_scores[idx].item()), name, idx))
 
-        return entries
+            N_layer = len(layer_entries)
+            k = max(1, min(int(math.ceil(pruning_ratio_per_iteration * N_layer)), N_layer))
+            layer_entries.sort(key=lambda t: t[0])
+            to_prune.extend(layer_entries[:k])
+
+        return to_prune
 
     def _apply_structured_pruning(self, model: nn.Module, entries):
         if not entries:

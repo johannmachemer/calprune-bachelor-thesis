@@ -32,17 +32,10 @@ class RandomPrune(PruningMethod):
         for iteration in range(iterations):
             print(f"\n=== PRUNING ITERATION {iteration + 1}/{iterations} (Random) ===")
 
-            alive_filters = self._collect_alive_filters(model)
-            if not alive_filters:
+            selected = self._collect_local_random_targets(model, pruning_ratio_per_iteration)
+            if not selected:
                 print("No active filters remaining")
                 break
-
-            total_alive = len(alive_filters)
-            k = max(
-                1,
-                min(int(math.ceil(pruning_ratio_per_iteration * total_alive)), total_alive),
-            )
-            selected = self._rng.sample(alive_filters, k)
 
             self._apply_pruning(model, selected)
             self.fine_tune(
@@ -60,8 +53,9 @@ class RandomPrune(PruningMethod):
 
         return state_dicts
 
-    def _collect_alive_filters(self, model: nn.Module) -> List[Tuple[str, int]]:
-        entries: List[Tuple[str, int]] = []
+    def _collect_local_random_targets(self, model: nn.Module, pruning_ratio_per_iteration: float) -> List[Tuple[str, int]]:
+        """Local pruning: randomly select k filters per layer."""
+        to_prune: List[Tuple[str, int]] = []
         eps = 1e-12
 
         for name, module in model.named_modules():
@@ -71,9 +65,15 @@ class RandomPrune(PruningMethod):
             weights = module.weight.data
             l1_scores = weights.view(weights.size(0), -1).abs().sum(dim=1)
             alive_idx = (l1_scores > eps).nonzero(as_tuple=False).squeeze(1)
-            entries.extend((name, int(idx.item())) for idx in alive_idx)
+            if alive_idx.numel() == 0:
+                continue
 
-        return entries
+            layer_entries = [(name, int(idx.item())) for idx in alive_idx]
+            N_layer = len(layer_entries)
+            k = max(1, min(int(math.ceil(pruning_ratio_per_iteration * N_layer)), N_layer))
+            to_prune.extend(self._rng.sample(layer_entries, k))
+
+        return to_prune
 
     def _apply_pruning(self, model: nn.Module, entries: List[Tuple[str, int]]):
         if not entries:
