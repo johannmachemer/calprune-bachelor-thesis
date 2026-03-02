@@ -7,11 +7,13 @@ from Calprune.metrics import (
     FilterPruningRatio,
     LayerwiseFilterPruningRatio,
 )
-from Calprune.datasets import CUB200
+from Calprune.datasets import CUB200, CIFAR10, CIFAR100
 from torch.nn import functional as F
 from Calprune.Pruner import Pruner
 from Calprune.Trainer import Trainer
 from Calprune.models.ResNet import CUBResNet18
+from Calprune.models.VGG import CUBVGG16, CifarVGG16
+from Calprune.models.CifarResNet import CifarResNet18
 from losses import SbEceLoss
 import torch
 import json
@@ -735,27 +737,19 @@ def transfer_learning_example(device):
 
     torch.save(model.state_dict(), "ResNet18_CUB.pth")
 
-def pruning_experiment_example(device):
-    # ==== Pruning Experiment Example ==== #
+def run_pruning_experiment(exp_name, model_class, dataset, num_classes, device,
+                           iterations=20, pruning_ratio_per_iteration=0.075,
+                           ft_epochs=1, ft_lr=0.01, sb_bins=15, sb_temp=0.01,
+                           jitter_eps=0.1):
 
-    exp_name = "CUBResNet18_6"
+    print(f"\n{'='*60}")
+    print(f"  Starting experiment: {exp_name}")
+    print(f"  Model: {getattr(model_class, '__name__', str(model_class))}")
+    print(f"  Dataset: {dataset.__class__.__name__}, num_classes: {num_classes}")
+    print(f"{'='*60}\n")
 
-    # pruning + fine-tuning hyperparameters
-    iterations = 20
-    pruning_ratio_per_iteration = 0.075
-    ft_epochs = 1
-    ft_lr = 0.01
-    sb_bins = 15
-    sb_temp = 0.01
-    jitter_eps = 0.1
+    model = model_class(pretrained=True, index=0, num_classes=num_classes).to(device)
 
-    model_class = CUBResNet18
-    num_classes = 200
-
-    dataset = CUB200(batch_size=256)
-
-    model = model_class(pretrained=True, index = 0, num_classes=num_classes).to(device)
-    
     acc = Accuracy().to(device)
     ece = ECE(15).to(device)
     fpr = FilterPruningRatio().to(device)
@@ -763,49 +757,52 @@ def pruning_experiment_example(device):
     acc_before = acc.calculate(model, dataset.get_eval_loader())
     ece_before = ece.calculate(model, dataset.get_eval_loader())
     fpr_before = fpr.calculate(model, None)
-    print("ECE before: ", ece_before)
-    print("Acc before: ", acc_before)
-    print("FPR before: ", fpr_before)
+    print(f"[{exp_name}] ECE before: ", ece_before)
+    print(f"[{exp_name}] Acc before: ", acc_before)
+    print(f"[{exp_name}] FPR before: ", fpr_before)
 
     model_a = copy.deepcopy(model)
     jitter_weights(model_a, eps=jitter_eps)
     model_a.to(device)
     model_a.eval()
     acc_modela = acc.calculate(model_a, dataset.get_eval_loader())
-    print("Acc model a: ", acc_modela)
+    print(f"[{exp_name}] Acc model a: ", acc_modela)
 
     model_b = copy.deepcopy(model)
     jitter_weights(model_b, eps=jitter_eps)
     model_b.to(device)
     model_b.eval()
     acc_modelb = acc.calculate(model_b, dataset.get_eval_loader())
-    print("Acc model b: ", acc_modelb)
+    print(f"[{exp_name}] Acc model b: ", acc_modelb)
 
     model_c = copy.deepcopy(model)
     jitter_weights(model_c, eps=jitter_eps)
     model_c.to(device)
     model_c.eval()
     acc_modelc = acc.calculate(model_c, dataset.get_eval_loader())
-    print("Acc model c: ", acc_modelc)
+    print(f"[{exp_name}] Acc model c: ", acc_modelc)
 
-    
-    print("Pruning model A")
+    print(f"[{exp_name}] Pruning model A")
     prune_and_safe(f"{exp_name}_a", model_a, device, dataset, iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp)
-    
-    print("Pruning model B")
+
+    print(f"[{exp_name}] Pruning model B")
     prune_and_safe(f"{exp_name}_b", model_b, device, dataset, iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp)
-    
-    print("Pruning model C")
+
+    print(f"[{exp_name}] Pruning model C")
     prune_and_safe(f"{exp_name}_c", model_c, device, dataset, iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp)
 
     paths = []
+    metrics = [Accuracy(), ECE(15), FilterPruningRatio(), LayerwiseFilterPruningRatio()]
 
-    paths.append(load_evaluate_and_save_exp_results(f"{exp_name}_a", model_class, device, dataset, metrics=[Accuracy(), ECE(15), FilterPruningRatio(), LayerwiseFilterPruningRatio()], iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp, jitter_eps=jitter_eps, num_classes=num_classes))
+    for suffix in ["_a", "_b", "_c"]:
+        paths.append(load_evaluate_and_save_exp_results(
+            f"{exp_name}{suffix}", model_class, device, dataset,
+            metrics=metrics, iterations=iterations,
+            pruning_ratio_per_iteration=pruning_ratio_per_iteration,
+            ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp,
+            jitter_eps=jitter_eps, num_classes=num_classes))
 
-    paths.append(load_evaluate_and_save_exp_results(f"{exp_name}_b", model_class, device, dataset, metrics=[Accuracy(), ECE(15), FilterPruningRatio(), LayerwiseFilterPruningRatio()], iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp, jitter_eps=jitter_eps, num_classes=num_classes))
-
-    paths.append(load_evaluate_and_save_exp_results(f"{exp_name}_c", model_class, device, dataset, metrics=[Accuracy(), ECE(15), FilterPruningRatio(), LayerwiseFilterPruningRatio()], iterations=iterations, pruning_ratio_per_iteration=pruning_ratio_per_iteration, ft_epochs=ft_epochs, ft_lr=ft_lr, sb_bins=sb_bins, sb_temp=sb_temp, jitter_eps=jitter_eps, num_classes=num_classes))
-
+    print(f"\n[{exp_name}] Experiment complete.\n")
     return paths
 
 def create_aggregated_plots_example(device, paths):
@@ -828,15 +825,42 @@ def main():
     device = torch.device("cuda:3" if torch.cuda.is_available() else "cpu")
     print("Using device:", device)
 
-    # ==== Transfer Learning Example ==== #
+    # ==== Transfer Learning (uncomment if needed) ==== #
     # transfer_learning_example(device)
 
-    # ==== Pruning Experiment Example ==== #
-    paths = pruning_experiment_example(device)
+    all_paths = {}
 
+    # ==== CUB200 + ResNet18 ==== #
+    all_paths["CUB200_ResNet18"] = run_pruning_experiment(
+        "CUB200_ResNet18", CUBResNet18, CUB200(batch_size=256), 200, device)
 
-    # ==== Compute aggregated statistics and plots example ==== #
-    create_aggregated_plots_example(device, paths)
+    # ==== CUB200 + VGG16 ==== #
+    all_paths["CUB200_VGG16"] = run_pruning_experiment(
+        "CUB200_VGG16", CUBVGG16, CUB200(batch_size=256), 200, device)
+
+    # ==== CIFAR10 + ResNet18 ==== #
+    all_paths["CIFAR10_ResNet18"] = run_pruning_experiment(
+        "CIFAR10_ResNet18", CifarResNet18, CIFAR10(batch_size=256), 10, device)
+
+    # ==== CIFAR10 + VGG16 ==== #
+    all_paths["CIFAR10_VGG16"] = run_pruning_experiment(
+        "CIFAR10_VGG16", CifarVGG16, CIFAR10(batch_size=256), 10, device)
+
+    # ==== CIFAR100 + ResNet18 ==== #
+    all_paths["CIFAR100_ResNet18"] = run_pruning_experiment(
+        "CIFAR100_ResNet18", CifarResNet18, CIFAR100(batch_size=256), 100, device)
+
+    # ==== CIFAR100 + VGG16 ==== #
+    all_paths["CIFAR100_VGG16"] = run_pruning_experiment(
+        "CIFAR100_VGG16", CifarVGG16, CIFAR100(batch_size=256), 100, device)
+
+    # ==== Compute aggregated statistics and plots for each experiment ==== #
+    for name, paths in all_paths.items():
+        out_dir = f"results/{name}_aggregated"
+        os.makedirs(out_dir, exist_ok=True)
+        df, df_stats = compute_std(paths, out_dir, filters=["MinAbsScore", "MinScore"])
+        save_df_plot(df, "Accuracy", f"{out_dir}/accuracy_over_fpr.png")
+        save_df_plot(df, "ECE", f"{out_dir}/ece_over_fpr.png")
     
     
 
