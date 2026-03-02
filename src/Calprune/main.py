@@ -613,7 +613,7 @@ def compute_std(paths, out_dir, filters):
             pretty = {
                 "max_score_results": "MaxScore",
                 "min_score_results": "MinScore",
-                "min_abs_score_results": "MinAbsScore",
+                "min_abs_grad_results": "MinAbsScore",
                 "magnitude_prune_results": "Magnitude",
                 "random_prune_results": "Random",
             }[vname_json_key]
@@ -741,7 +741,7 @@ def pruning_experiment_example(device):
     exp_name = "CUBResNet18_6"
 
     # pruning + fine-tuning hyperparameters
-    iterations = 25
+    iterations = 20
     pruning_ratio_per_iteration = 0.075
     ft_epochs = 1
     ft_lr = 0.01
@@ -825,14 +825,15 @@ def create_aggregated_plots_example(device, paths):
 
 def main():
      # ==== Choose device ====
-    device = torch.device("cuda:1" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda:3" if torch.cuda.is_available() else "cpu")
     print("Using device:", device)
 
     # ==== Transfer Learning Example ==== #
-    transfer_learning_example(device)
+    # transfer_learning_example(device)
 
     # ==== Pruning Experiment Example ==== #
     paths = pruning_experiment_example(device)
+
 
     # ==== Compute aggregated statistics and plots example ==== #
     create_aggregated_plots_example(device, paths)
