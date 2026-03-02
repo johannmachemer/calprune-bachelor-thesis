@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import timm
+import detectors
 
 
 def CifarResNet18(pretrained=False, index = 0, num_classes=10):

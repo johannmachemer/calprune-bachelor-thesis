@@ -2,6 +2,7 @@ import torch.nn as nn
 from torchvision import models
 from torchvision.models import VGG16_Weights
 import timm
+import detectors
 import torch
 
 class VGG16(nn.Module):
