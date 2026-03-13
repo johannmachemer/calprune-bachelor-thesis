@@ -16,6 +16,7 @@ from Calprune.models.VGG import CUBVGG16, CifarVGG16
 from Calprune.models.CifarResNet import CifarResNet18
 from losses import SbEceLoss
 import torch
+import torch.multiprocessing as mp
 import json
 import time
 import os
@@ -394,6 +395,228 @@ def prune_and_safe(exp_name: str,
         torch.cuda.empty_cache()
 
 
+def prune_sb_temp_search(exp_name, model, device, dataset, iterations,
+                         pruning_ratio_per_iteration, ft_epochs, ft_lr,
+                         sb_bins, sb_temp):
+    """Run MaxScore SB + MinScore SB + MinAbsScore SB with a given temperature.
+    Saves with _SB_T{sb_temp}_ in the filename."""
+
+    print(f"\n=== SB Temp Search: {exp_name} (T={sb_temp}) ===")
+
+    model.to("cpu")
+
+    loader = dataset.get_eval_loader()
+    ft_loader = dataset.get_train_loader()
+
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    results_dir = f"results/{exp_name}"
+    os.makedirs(results_dir, exist_ok=True)
+
+    temp_tag = f"SB_T{sb_temp}"
+
+    # # -- MaxScore SB --
+    # print(f"Start pruning Max Score {temp_tag}")
+    # max_score_SB = MaxScore(loader, ft_loader, pruning_loss_func=SbEceLoss(sb_bins, sb_temp))
+    # max_score_SB_model = copy.deepcopy(model)
+    # max_score_SB_pruner = Pruner(max_score_SB_model).to(device)
+    # max_score_SB_pruner.prune(max_score_SB, iterations=iterations,
+    #                           pruning_ratio_per_iteration=pruning_ratio_per_iteration,
+    #                           ft_epochs=ft_epochs, ft_lr=ft_lr)
+    # max_score_SB_state_dicts = max_score_SB_pruner.get_state_dicts()
+    #
+    # for sd in max_score_SB_state_dicts:
+    #     for k, v in sd.items(): sd[k] = v.detach().cpu()
+    #
+    # max_score_SB_pruner.to("cpu")
+    # del max_score_SB_pruner, max_score_SB_model
+    #
+    # for i, state_dict in enumerate(max_score_SB_state_dicts):
+    #     path = os.path.join(results_dir, f"{exp_name}_max_score_{temp_tag}_iteration_{i}_{timestamp}.pth")
+    #     torch.save(state_dict, path)
+    #
+    # print(f"Max Score {temp_tag}: {len(max_score_SB_state_dicts)} state dicts saved in: {os.path.abspath(results_dir)}")
+    # del max_score_SB_state_dicts
+    #
+    # if device.type == "cuda":
+    #     torch.cuda.empty_cache()
+
+    # # -- MinScore SB --
+    # print(f"Start pruning Min Score {temp_tag}")
+    # min_score_SB = MinScore(loader, ft_loader, pruning_loss_func=SbEceLoss(sb_bins, sb_temp))
+    # min_score_SB_model = copy.deepcopy(model)
+    # min_score_SB_pruner = Pruner(min_score_SB_model).to(device)
+    # min_score_SB_pruner.prune(min_score_SB, iterations=iterations,
+    #                           pruning_ratio_per_iteration=pruning_ratio_per_iteration,
+    #                           ft_epochs=ft_epochs, ft_lr=ft_lr)
+    # min_score_SB_state_dicts = min_score_SB_pruner.get_state_dicts()
+    #
+    # for sd in min_score_SB_state_dicts:
+    #     for k, v in sd.items(): sd[k] = v.detach().cpu()
+    #
+    # min_score_SB_pruner.to("cpu")
+    # del min_score_SB_pruner, min_score_SB_model
+    #
+    # for i, state_dict in enumerate(min_score_SB_state_dicts):
+    #     path = os.path.join(results_dir, f"{exp_name}_min_score_{temp_tag}_iteration_{i}_{timestamp}.pth")
+    #     torch.save(state_dict, path)
+    #
+    # print(f"Min Score {temp_tag}: {len(min_score_SB_state_dicts)} state dicts saved in: {os.path.abspath(results_dir)}")
+    # del min_score_SB_state_dicts
+    #
+    # if device.type == "cuda":
+    #     torch.cuda.empty_cache()
+
+    # -- MinAbsScore SB --
+    print(f"Start pruning Min Abs Score {temp_tag}")
+    min_abs_score_SB = MinAbsScore(loader, ft_loader, pruning_loss_func=SbEceLoss(sb_bins, sb_temp))
+    min_abs_score_SB_model = copy.deepcopy(model)
+    min_abs_score_SB_pruner = Pruner(min_abs_score_SB_model).to(device)
+    min_abs_score_SB_pruner.prune(min_abs_score_SB, iterations=iterations,
+                                  pruning_ratio_per_iteration=pruning_ratio_per_iteration,
+                                  ft_epochs=ft_epochs, ft_lr=ft_lr)
+    min_abs_score_SB_state_dicts = min_abs_score_SB_pruner.get_state_dicts()
+
+    for sd in min_abs_score_SB_state_dicts:
+        for k, v in sd.items(): sd[k] = v.detach().cpu()
+
+    min_abs_score_SB_pruner.to("cpu")
+    del min_abs_score_SB_pruner, min_abs_score_SB_model
+
+    for i, state_dict in enumerate(min_abs_score_SB_state_dicts):
+        path = os.path.join(results_dir, f"{exp_name}_min_abs_score_{temp_tag}_iteration_{i}_{timestamp}.pth")
+        torch.save(state_dict, path)
+
+    print(f"Min Abs Score {temp_tag}: {len(min_abs_score_SB_state_dicts)} state dicts saved in: {os.path.abspath(results_dir)}")
+    del min_abs_score_SB_state_dicts
+
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
+
+def evaluate_sb_temp_results(exp_name, model_class, device, dataset, num_classes, sb_temp):
+    """Evaluate checkpoints from SB temp search for a single experiment variant."""
+
+    temp_tag = f"SB_T{sb_temp}"
+    results_dir = f"results/{exp_name}"
+    if not os.path.exists(results_dir):
+        print(f"Results folder '{results_dir}' does not exist")
+        return None
+
+    pth_files = [f for f in os.listdir(results_dir)
+                 if f.endswith(".pth") and f.startswith(exp_name + "_")]
+
+    def _iter_no(fname):
+        m = re.search(r'_iteration_(\d+)_', fname)
+        return int(m.group(1)) if m else -1
+
+    def _extract_timestamp(fname):
+        m = re.search(r"_iteration_\d+_(\d{8}-\d{6})\.pth$", fname)
+        return m.group(1) if m else ""
+
+    patterns = {
+        # f"max_score_{temp_tag}": rf"^{re.escape(exp_name)}_max_score_{re.escape(temp_tag)}_iteration_\d+_.*\.pth$",
+        # f"min_score_{temp_tag}": rf"^{re.escape(exp_name)}_min_score_{re.escape(temp_tag)}_iteration_\d+_.*\.pth$",
+        f"min_abs_score_{temp_tag}": rf"^{re.escape(exp_name)}_min_abs_score_{re.escape(temp_tag)}_iteration_\d+_.*\.pth$",
+    }
+
+    metrics = [Accuracy(), ECE(15), FilterPruningRatio(), LayerwiseFilterPruningRatio()]
+    eval_loader = dataset.get_eval_loader()
+
+    all_results = {
+        "exp_name": exp_name,
+        "sb_temp": sb_temp,
+        "methods": {},
+    }
+
+    for method_name, pat in patterns.items():
+        regex = re.compile(pat)
+        matched = sorted([f for f in pth_files if regex.search(f)], key=_iter_no)
+        print(f"  {method_name}: {len(matched)} files found")
+        if not matched:
+            continue
+
+        by_timestamp = {}
+        for fname in matched:
+            ts = _extract_timestamp(fname)
+            by_timestamp.setdefault(ts, []).append(fname)
+
+        selected_ts = max(by_timestamp.keys()) if by_timestamp else ""
+        files_for_run = sorted(by_timestamp.get(selected_ts, matched), key=_iter_no)
+
+        bucket = {}
+        for fname in files_for_run:
+            iter_no = _iter_no(fname)
+            fpath = os.path.join(results_dir, fname)
+            print(f"    Evaluating {method_name} iteration {iter_no}: {fname}")
+            model = model_class(num_classes=num_classes).to(device)
+            state = torch.load(fpath, map_location=device)
+            model.load_state_dict(state)
+            model.eval()
+            trainer = Trainer(model=model, loss_fn=F.cross_entropy).to(device=device)
+            results = trainer.evaluate(loader=eval_loader, metrics=metrics)
+            del model, trainer
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+            bucket[str(iter_no)] = {"filename": fname, "results": results}
+
+        all_results["methods"][method_name] = bucket
+
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    json_filename = f"{exp_name}_temp_search_{temp_tag}_{timestamp}.json"
+    json_filepath = os.path.join(results_dir, json_filename)
+    with open(json_filepath, "w") as f:
+        json.dump(all_results, f, indent=2)
+    print(f"Temp search eval saved: {os.path.abspath(json_filepath)}")
+    return json_filepath
+
+
+def run_temp_search_on_gpu(gpu_id, sb_temp, sb_bins=15, iterations=20, pruning_ratio_per_iteration=0.075):
+    """Worker: run all 6 experiments for one temperature on one GPU."""
+    device = torch.device(f"cuda:{gpu_id}")
+    print(f"[GPU {gpu_id}] Starting SB temp search with T={sb_temp}, bins={sb_bins}, "
+          f"iters={iterations}, prune_ratio={pruning_ratio_per_iteration}")
+
+    experiments = [
+        ("CUB200_ResNet18",   CUBResNet18,   CUB200(batch_size=256),   200),
+        ("CUB200_VGG16",      CUBVGG16,      CUB200(batch_size=256),   200),
+        ("CIFAR10_ResNet18",  CifarResNet18, CIFAR10(batch_size=256),  10),
+        ("CIFAR10_VGG16",     CifarVGG16,    CIFAR10(batch_size=256),  10),
+        ("CIFAR100_ResNet18", CifarResNet18, CIFAR100(batch_size=256), 100),
+        ("CIFAR100_VGG16",    CifarVGG16,    CIFAR100(batch_size=256), 100),
+    ]
+
+    ft_epochs = 1
+    ft_lr = 0.01
+    jitter_eps = 0.1
+
+    for exp_name, model_class, dataset, num_classes in experiments:
+        print(f"[GPU {gpu_id}] Experiment: {exp_name}")
+        model = model_class(pretrained=True, index=0, num_classes=num_classes)
+
+        jittered = copy.deepcopy(model)
+        jitter_weights(jittered, eps=jitter_eps)
+        prune_sb_temp_search(
+            f"{exp_name}_a", jittered, device, dataset,
+            iterations=iterations,
+            pruning_ratio_per_iteration=pruning_ratio_per_iteration,
+            ft_epochs=ft_epochs, ft_lr=ft_lr,
+            sb_bins=sb_bins, sb_temp=sb_temp,
+        )
+        del jittered
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        # Evaluate the pruned checkpoints
+        print(f"[GPU {gpu_id}] Evaluating {exp_name}_a with T={sb_temp}")
+        evaluate_sb_temp_results(
+            f"{exp_name}_a", model_class, device, dataset, num_classes, sb_temp,
+        )
+
+        del model
+
+    print(f"[GPU {gpu_id}] Done with T={sb_temp}")
+
+
 def load_evaluate_and_save_exp_results(exp_name: str,
                      model_class,
                      device: torch.device,
@@ -478,9 +701,9 @@ def load_evaluate_and_save_exp_results(exp_name: str,
         ("min_score", "CE"):      rf"^{re.escape(exp_name)}_min_score_CE_iteration_\d+_.*\.pth$",
         ("min_score", "MSE"):     rf"^{re.escape(exp_name)}_min_score_MSE_iteration_\d+_.*\.pth$",
         ("min_score", "SB_ECE"):  rf"^{re.escape(exp_name)}_min_score_SB_iteration_\d+_.*\.pth$",
-        ("min_abs_score",   "CE"):       rf"^{re.escape(exp_name)}_min_abs_score_CE_iteration_\d+_.*\.pth$",
-        ("min_abs_score",   "MSE"):      rf"^{re.escape(exp_name)}_min_abs_score_MSE_iteration_\d+_.*\.pth$",
-        ("min_abs_score",   "SB_ECE"):   rf"^{re.escape(exp_name)}_min_abs_score_SB_iteration_\d+_.*\.pth$",
+        ("min_abs_grad",   "CE"):       rf"^{re.escape(exp_name)}_min_abs_score_CE_iteration_\d+_.*\.pth$",
+        ("min_abs_grad",   "MSE"):      rf"^{re.escape(exp_name)}_min_abs_score_MSE_iteration_\d+_.*\.pth$",
+        ("min_abs_grad",   "SB_ECE"):   rf"^{re.escape(exp_name)}_min_abs_score_SB_iteration_\d+_.*\.pth$",
         ("magnitude_prune", "results"):      rf"^{re.escape(exp_name)}_magnitude_prune_CE_iteration_\d+_.*\.pth$",
         ("random_prune", "results"):         rf"^{re.escape(exp_name)}_random_prune_CE_iteration_\d+_.*\.pth$",
     }
@@ -811,7 +1034,7 @@ def create_aggregated_plots_example(device, paths):
     df, df_stats = compute_std(
         paths,
         "results/agregated_all",
-        filters=["MinAbsScore", "MinScore"]
+        filters=["MaxScore | CE", "MaxScore"]
     )
 
     y_label = "Accuracy"
@@ -862,7 +1085,28 @@ def main():
         save_df_plot(df, "Accuracy", f"{out_dir}/accuracy_over_fpr.png")
         save_df_plot(df, "ECE", f"{out_dir}/ece_over_fpr.png")
     
+
     
+
+
+def temp_search_main():
+    """Run SB_ECE temp search sequentially on GPU 3."""
+    # 30 bins, 7.5% pruning, 20 iterations (~80% FPR)
+    # for temp in [0.00001, 0.0001]:
+    #     print(f"\n{'='*60}")
+    #     print(f"  Starting T={temp}, bins=30, 20 iters @ 7.5%")
+    #     print(f"{'='*60}")
+    #     run_temp_search_on_gpu(3, temp, sb_bins=30, iterations=20, pruning_ratio_per_iteration=0.075)
+
+    # 15 bins, 3% pruning, 53 iterations (~80% FPR)
+    for temp in [1e-05, 0.0001, 0.001, 0.1, 1.0, 10]:
+        print(f"\n{'='*60}")
+        print(f"  Starting T={temp}, bins=15, 53 iters @ 7.5%")
+        print(f"{'='*60}")
+        run_temp_search_on_gpu(3, temp, sb_bins=15, iterations=20, pruning_ratio_per_iteration=0.075)
+
+    print("All temperature search runs finished.")
+
 
 if __name__ == "__main__":
     main()

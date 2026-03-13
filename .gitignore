@@ -8,3 +8,9 @@ build
 imagenet
 data
 results
+results_6
+plots
+final_results_v2
+final_results
+*.log
+models
